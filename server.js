@@ -7,7 +7,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 // Using the provided connection string. Added 'manak_db' database name.
 const MONGO_URI = 'mongodb+srv://seoamaravathisoftware:V4XPLoIYUW4tDTWy@photoartstudio54.viveb.mongodb.net/manak_db?retryWrites=true&w=majority';
 
@@ -19,7 +19,6 @@ mongoose.connect(MONGO_URI)
 // Models
 const User = require('./models/User');
 
-// Routes
 // Routes
 const nodemailer = require('nodemailer');
 
@@ -38,6 +37,7 @@ const transporter = nodemailer.createTransport({
 let otpStore = {};
 
 app.post('/api/send-otp', async (req, res) => {
+    console.log("Received request for /api/send-otp", req.body);
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ message: "Email is required" });
@@ -66,6 +66,7 @@ app.post('/api/send-otp', async (req, res) => {
 
 app.post('/api/verify-otp', (req, res) => {
     const { email, otp } = req.body;
+    console.log(`Verifying OTP for ${email}: ${otp}`);
 
     if (otpStore[email] === otp) {
         delete otpStore[email]; // Verify once then delete
@@ -79,6 +80,7 @@ app.post('/api/verify-otp', (req, res) => {
 app.post('/api/signup', async (req, res) => {
     try {
         const { name, email, phone } = req.body;
+        console.log("Signup request:", { name, email, phone });
 
         // Check if user exists
         let existingUser = await User.findOne({ phone });
@@ -150,6 +152,7 @@ app.get('/', (req, res) => {
 });
 
 // Start Server
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
 });
+
