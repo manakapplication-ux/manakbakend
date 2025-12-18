@@ -4,7 +4,13 @@ const cors = require('cors');
 require('dotenv').config();
 
 const app = express();
-app.use(cors());
+
+// Improved CORS for Web and Mobile
+app.use(cors({
+    origin: '*', // Allow all for debugging, can be restricted later
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+}));
 app.use(express.json());
 
 const PORT = process.env.PORT || 5000;
@@ -22,6 +28,10 @@ const User = require('./models/User');
 // Routes
 const nodemailer = require('nodemailer');
 
+// Log environment variable status (don't log the values for security)
+console.log('Email User configured:', !!process.env.EMAIL_USER);
+console.log('Email Pass configured:', !!process.env.EMAIL_PASS);
+
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -33,14 +43,28 @@ const transporter = nodemailer.createTransport({
     }
 });
 
+// Verify transporter connection on startup
+transporter.verify((error, success) => {
+    if (error) {
+        console.error('Transporter Verification Error:', error);
+    } else {
+        console.log('Server is ready to send emails');
+    }
+});
+
 // Temporary in-memory OTP store
 let otpStore = {};
 
 app.post('/api/send-otp', async (req, res) => {
-    console.log("Received request for /api/send-otp", req.body);
+    console.log("Received request for /api/send-otp:", req.body);
     const { email } = req.body;
     if (!email) {
-        return res.status(400).json({ message: "Email is required" });
+        return res.status(400).json({ success: false, message: "Email is required" });
+    }
+
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+        console.error("Email credentials missing in environment variables!");
+        return res.status(500).json({ success: false, message: "Backend email service not configured." });
     }
 
     // Generate 6-digit OTP
@@ -48,31 +72,36 @@ app.post('/api/send-otp', async (req, res) => {
     otpStore[email] = otp;
 
     const mailOptions = {
-        from: process.env.EMAIL_USER,
+        from: `"Manak App" <${process.env.EMAIL_USER}>`,
         to: email,
-        subject: 'Your Manak App Verification Code',
-        text: `Your OTP code is: ${otp}\n\nUse this to verify your email.`
+        subject: 'Verification Code: ' + otp,
+        text: `Hello,\n\nYour verification code for the Manak App is: ${otp}\n\nPlease enter this code to proceed.\n\nThank you!`
     };
 
     try {
-        await transporter.sendMail(mailOptions);
-        console.log(`Email sent to ${email} with OTP: ${otp}`);
+        console.log(`Attempting to send OTP email to ${email}...`);
+        const info = await transporter.sendMail(mailOptions);
+        console.log(`Email sent successfully: ${info.messageId}`);
         res.json({ success: true, message: "OTP sent successfully" });
     } catch (error) {
-        console.error("Error sending email:", error);
-        res.status(500).json({ success: false, message: "Failed to send email", error: error.toString() });
+        console.error("Nodemailer Error:", error);
+        res.status(500).json({
+            success: false,
+            message: "Failed to send email. Please check backend logs.",
+            error: error.toString()
+        });
     }
 });
 
 app.post('/api/verify-otp', (req, res) => {
     const { email, otp } = req.body;
-    console.log(`Verifying OTP for ${email}: ${otp}`);
+    console.log(`Verifying OTP for ${email}: Received ${otp}, Expected ${otpStore[email]}`);
 
-    if (otpStore[email] === otp) {
+    if (otpStore[email] && otpStore[email] === otp) {
         delete otpStore[email]; // Verify once then delete
         res.json({ success: true, message: "OTP verified successfully" });
     } else {
-        res.json({ success: false, message: "Invalid OTP" });
+        res.status(400).json({ success: false, message: "Invalid or expired OTP" });
     }
 });
 
@@ -80,21 +109,21 @@ app.post('/api/verify-otp', (req, res) => {
 app.post('/api/signup', async (req, res) => {
     try {
         const { name, email, phone } = req.body;
-        console.log("Signup request:", { name, email, phone });
+        console.log("Signup attempt for:", { name, email, phone });
 
         // Check if user exists
         let existingUser = await User.findOne({ phone });
         if (existingUser) {
-            return res.status(400).json({ message: "User with this phone already exists" });
+            return res.status(400).json({ success: false, message: "User with this phone already exists" });
         }
 
         const newUser = new User({ name, email, phone });
         await newUser.save();
 
-        res.status(201).json({ message: "User created successfully", user: newUser });
+        res.status(201).json({ success: true, message: "User created successfully", user: newUser });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ message: "Server Error", error: err.message });
+        console.error("Signup Error:", err);
+        res.status(500).json({ success: false, message: "Server Error during signup", error: err.message });
     }
 });
 
@@ -102,8 +131,9 @@ app.post('/api/signup', async (req, res) => {
 app.post('/api/set-pin', async (req, res) => {
     try {
         const { phone, pin } = req.body;
+        console.log(`Setting PIN for ${phone}`);
         if (!pin || pin.length !== 4) {
-            return res.status(400).json({ message: "Invalid PIN format. Must be 4 digits." });
+            return res.status(400).json({ success: false, message: "Invalid PIN format. Must be 4 digits." });
         }
 
         // Find and update
@@ -114,13 +144,13 @@ app.post('/api/set-pin', async (req, res) => {
         );
 
         if (!user) {
-            return res.status(404).json({ message: "User not found" });
+            return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        res.json({ message: "PIN set successfully", user });
+        res.json({ success: true, message: "PIN set successfully", user });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ message: "Server Error", error: err.message });
+        console.error("Set-PIN Error:", err);
+        res.status(500).json({ success: false, message: "Server Error", error: err.message });
     }
 });
 
@@ -128,22 +158,23 @@ app.post('/api/set-pin', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     try {
         const { phone, pin } = req.body;
+        console.log(`Login attempt for phone: ${phone}`);
 
         // Find user
         const user = await User.findOne({ phone });
         if (!user) {
-            return res.status(404).json({ message: "User not found" });
+            return res.status(404).json({ success: false, message: "User not found" });
         }
 
         // Check PIN (Plain text comparison as per current simple requirement)
         if (user.pin !== pin) {
-            return res.status(400).json({ message: "Invalid PIN" });
+            return res.status(400).json({ success: false, message: "Invalid PIN" });
         }
 
-        res.json({ message: "Login Successful", user });
+        res.json({ success: true, message: "Login Successful", user });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({ message: "Server Error", error: err.message });
+        console.error("Login Error:", err);
+        res.status(500).json({ success: false, message: "Server Error", error: err.message });
     }
 });
 
@@ -155,4 +186,5 @@ app.get('/', (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
 });
+
 
